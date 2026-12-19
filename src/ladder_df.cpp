@@ -113,13 +113,11 @@ gk_type ladder_df::bubbles(gk_type const& g, int m) const
 {
     gk_type out(nk(), nw());
     const double norm = -in_.fgrid.beta * nk();
-    // The original code dropped the last frequency of the grid from the shifted function.
-    const int last = legacy_ ? nw() - 1 : nw();
     for (int w = 0; w < nw(); ++w) {
         const Eigen::ArrayXcd g1 = fft_.forward(g.col(w));
         if (m == 0) {
             out.col(w) = fft_.backward(g1 * g1) / norm;
-        } else if (w + m >= 0 && w + m < last) {
+        } else if (w + m >= 0 && w + m < nw()) {
             const Eigen::ArrayXcd g2 = fft_.forward(g.col(w + m));
             out.col(w) = fft_.backward(g1 * g2) / norm;
         } else {
