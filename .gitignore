@@ -29,3 +29,6 @@
 
 # Temporaries
 *~swp
+
+# Build directories
+build*/

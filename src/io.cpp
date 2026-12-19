@@ -136,8 +136,8 @@ void write_input(alps::hdf5::archive& ar, std::string const& section, df_input c
 {
     in.check();
     const std::string top = "/" + section;
-    for (std::string const& name : {"gw0", "gw1"}) write(ar, top + "/" + name, in.fgrid, in.gw);
-    for (std::string const& name : {"delta0", "delta1"}) write(ar, top + "/" + name, in.fgrid, in.delta);
+    for (const char* name : {"gw0", "gw1"}) write(ar, top + "/" + name, in.fgrid, in.gw);
+    for (const char* name : {"delta0", "delta1"}) write(ar, top + "/" + name, in.fgrid, in.delta);
     using row_major = Eigen::Matrix<std::complex<double>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
     const std::size_t nw = in.fgrid.size, nb = in.bgrid.size;
     for (int s = 0; s < 2; ++s) {
