@@ -32,7 +32,7 @@ public:
     /// The second-order term V chi V.
     matrix_type second_order() const;
 
-    /// The eigenvalue of V chi with the largest real part.
+    /// The eigenvalue of V chi with the largest real part (NaN if V chi is not finite).
     std::complex<double> leading_eigenvalue() const;
 
 private:

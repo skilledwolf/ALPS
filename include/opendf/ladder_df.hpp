@@ -42,8 +42,8 @@ struct df_parameters {
     bool update_df_mixing = true; ///< reduce the mixing when the iterations cycle
     int nbosonic = 1;             ///< bosonic frequencies W_m with |m| < nbosonic enter the self-energy
     bool eval_bs_sc = false;      ///< solve the ladder equation by iteration instead of inversion
-    int n_bs_iter = 100;          ///< maximum iterations of the ladder equation
-    double bs_mix = 1.0;          ///< mixing of the ladder-equation iterations
+    int n_bs_iter = 100;          ///< maximum iterations of the ladder equation (with eval_bs_sc)
+    double bs_mix = 1.0;          ///< mixing of the ladder-equation iterations (with eval_bs_sc)
     std::string diff_stream = "diffDF.dat"; ///< convergence history file; empty for none
     bool verbose = true;
     bool legacy = false; ///< TEMPORARY: reproduce the numerics of the original OpenDF
@@ -56,9 +56,10 @@ struct df_status {
     double diff = 0.0;          ///< the last change of the dual G
     double mixing = 1.0;        ///< the last mixing used
     double dmft_mismatch = 0.0; ///< max over w of |1/N sum_k G_dmft(w, k) - g(w)|
-    /// Number of (W, q, channel) points of the last iteration where the ladder was not summed
-    /// by inversion but truncated after n_bs_iter iterations.
-    int bs_truncated = 0;
+    /// Number of (W, q, channel) points of the last iteration where the ladder series could not
+    /// be summed: det(1 - V chi) was not positive, or, with eval_bs_sc, the iteration did not
+    /// converge within n_bs_iter steps.
+    int bs_unsummed = 0;
     /// Leading eigenvalue (largest real part) of V chi over all (W, q, channel) points used,
     /// for the final dual Green's function.
     double max_eigenvalue = std::numeric_limits<double>::quiet_NaN();
@@ -66,7 +67,7 @@ struct df_status {
     int divergent_points = 0;
 
     /// True if the result is the ladder sum at every point.
-    bool ladder_valid() const { return bs_truncated == 0 && divergent_points == 0; }
+    bool ladder_valid() const { return bs_unsummed == 0 && divergent_points == 0; }
 };
 
 enum class channel { density, magnetic };
@@ -136,7 +137,7 @@ private:
     matrix_type const& vertex(channel c, int m) const;
     gk_type shift(gk_type const& g, int m) const;
     /// One evaluation of the dual self-energy from the current dual Green's function.
-    gk_type dual_self_energy(df_parameters const& p, std::vector<gk_type>* store_vertex, int& truncated,
+    gk_type dual_self_energy(df_parameters const& p, std::vector<gk_type>* store_vertex, int& unsummed,
                              double& min_det) const;
     void update_lattice_gf();
 

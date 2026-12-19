@@ -49,10 +49,10 @@ void define_parameters(alps::params& p)
         .define<bool>("update_df_mixing", true, "reduce the mixing when the iterations cycle")
         .define<int>("nbosonic", 1, "number of non-negative bosonic frequencies to use (at most as many as the vertex has)")
         .define<bool>("eval_bs_sc", false, "solve the Bethe-Salpeter equation by iteration instead of inversion")
-        .define<int>("n_bs_iter", 100, "maximum number of Bethe-Salpeter iterations")
-        .define<double>("bs_mix", 1.0, "mixing between Bethe-Salpeter iterations")
+        .define<int>("n_bs_iter", 100, "maximum number of Bethe-Salpeter iterations (with eval_bs_sc)")
+        .define<double>("bs_mix", 1.0, "mixing between Bethe-Salpeter iterations (with eval_bs_sc)")
         .define<bool>("allow_bs_divergence", false,
-                      "save the results (flagged) even where the ladder diverges and was truncated after n_bs_iter iterations")
+                      "save the results (flagged) even if the ladder series diverges or was cut off at n_bs_iter")
         .define<bool>("save_susc", true, "save susceptibilities")
         .define<bool>("add_lattice_bubble", false,
                       "add the lattice bubble to the susceptibility. It is summed over the frequencies of the grid "
@@ -128,7 +128,7 @@ void save(ladder_df const& df, gw_type const& delta_update, alps::params const& 
     ar[top + "/status/diff"] << st.diff;
     ar[top + "/status/mixing"] << st.mixing;
     ar[top + "/status/dmft_mismatch"] << st.dmft_mismatch;
-    ar[top + "/status/bs_truncated"] << st.bs_truncated;
+    ar[top + "/status/bs_unsummed"] << st.bs_unsummed;
     ar[top + "/status/max_eigenvalue"] << st.max_eigenvalue;
     ar[top + "/status/divergent_points"] << st.divergent_points;
     ar[top + "/status/ladder_valid"] << st.ladder_valid();
@@ -253,12 +253,12 @@ int run(alps::params& p)
     if (!dp.legacy) {
         std::cout << "Largest leading eigenvalue of the ladder: " << st.max_eigenvalue << std::endl;
         if (!st.ladder_valid()) {
-            std::cerr << "Error: the ladder series diverges: " << st.divergent_points
+            std::cerr << "Error: the ladder series diverges or was not summed: " << st.divergent_points
                       << " (W, q, channel) point(s) have a leading eigenvalue >= 1 (largest: " << st.max_eigenvalue
-                      << "), and " << st.bs_truncated
-                      << " point(s) of the last iteration were truncated after n_bs_iter iterations.\n"
+                      << "), and at " << st.bs_unsummed
+                      << " point(s) of the last iteration the series could not be summed.\n"
                          "The result is not a ladder dual fermion solution. This happens close to or beyond an "
-                         "instability of the DMFT solution."
+                         "instability of the DMFT solution, or with eval_bs_sc and too few n_bs_iter."
                       << std::endl;
             if (!p["allow_bs_divergence"].as<bool>()) {
                 std::cerr << "Nothing was saved. Set allow_bs_divergence=1 to save the flagged result anyway." << std::endl;

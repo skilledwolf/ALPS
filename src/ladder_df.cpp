@@ -146,7 +146,7 @@ int ladder_df::nbosonic_used(df_parameters const& p) const
     return nb;
 }
 
-gk_type ladder_df::dual_self_energy(df_parameters const& p, std::vector<gk_type>* store_vertex, int& truncated,
+gk_type ladder_df::dual_self_energy(df_parameters const& p, std::vector<gk_type>* store_vertex, int& unsummed,
                                     double& min_det) const
 {
     const int nb = nbosonic_used(p);
@@ -154,7 +154,7 @@ gk_type ladder_df::dual_self_energy(df_parameters const& p, std::vector<gk_type>
     const double knorm = nk();
     gk_type sigma = gk_type::Zero(nk(), nw());
     gk_type full_vertex(nk(), nw());
-    truncated = 0;
+    unsummed = 0;
     min_det = 1.0;
     if (store_vertex) store_vertex->assign(in_.bgrid.size, gk_type());
 
@@ -174,19 +174,22 @@ gk_type ladder_df::dual_self_energy(df_parameters const& p, std::vector<gk_type>
             for (matrix_type const* v : {&magnetic_v, &density_v}) {
                 bethe_salpeter bs(chi, *v);
                 matrix_type full;
-                bool sum_by_iteration = p.eval_bs_sc;
-                if (!sum_by_iteration) {
+                if (p.eval_bs_sc) {
+                    full = bs.solve_iterations(p.n_bs_iter, p.bs_mix);
+                    if (!bs.converged()) ++unsummed;
+                } else {
                     std::complex<double> det;
                     full = bs.solve_inversion(&det);
                     min_det = std::min(min_det, det.real());
                     // A non-positive determinant means an eigenvalue of V chi beyond 1: the
-                    // ladder cannot be summed.
-                    sum_by_iteration = !(det.real() >= std::numeric_limits<double>::epsilon());
-                    if (sum_by_iteration) ++truncated;
-                }
-                if (sum_by_iteration) {
-                    full = bs.solve_iterations(p.n_bs_iter, p.bs_mix);
-                    if (p.eval_bs_sc && !bs.converged()) ++truncated;
+                    // ladder series diverges. The inverse is kept (it is the only finite
+                    // candidate, and later iterations may return below the instability),
+                    // but the point is counted.
+                    if (!(det.real() >= std::numeric_limits<double>::epsilon())) {
+                        ++unsummed;
+                        // The original code summed n_bs_iter terms of the divergent series instead.
+                        if (legacy_) full = bs.solve_iterations(p.n_bs_iter, p.bs_mix);
+                    }
                 }
                 // The second-order diagram is contained in both channels: subtract half of it.
                 matrix_type second = bs.second_order();
@@ -228,13 +231,13 @@ gw_type ladder_df::run(df_parameters const& p)
     const gk_type gd_initial = gd_;
     double mix = p.df_sc_mix;
     double diff = 1.0, diff_min = diff, min_det = 1.0;
-    int diff_min_count = 0, truncated = 0, iter = 0;
+    int diff_min_count = 0, unsummed = 0, iter = 0;
 
     if (!p.diff_stream.empty()) std::ofstream(p.diff_stream, std::ios::out).close();
 
     for (; iter < p.df_sc_iter && diff > p.df_sc_cutoff; ++iter) {
         if (p.verbose) std::cout << "\nDF iteration " << iter << std::endl;
-        sigma_d_ = dual_self_energy(p, nullptr, truncated, min_det);
+        sigma_d_ = dual_self_energy(p, nullptr, unsummed, min_det);
 
         gk_type gd_new = mix / (1.0 / gd0_ - sigma_d_) + gd_ * (1.0 - mix); // Dyson equation
         diff = mean_abs(gd_new - gd_);
@@ -265,7 +268,7 @@ gw_type ladder_df::run(df_parameters const& p)
     status_.diff = diff;
     status_.mixing = mix;
     status_.converged = diff <= p.df_sc_cutoff;
-    status_.bs_truncated = truncated;
+    status_.bs_unsummed = unsummed;
 
     sigma_d_ = 1.0 / gd0_ - 1.0 / gd_;
     update_lattice_gf();
@@ -362,9 +365,9 @@ Eigen::ArrayXcd ladder_df::susceptibility(channel c, int m, bool add_lattice_bub
 void ladder_df::compute_full_diag_vertex(df_parameters const& p)
 {
     legacy_ = p.legacy;
-    int truncated;
+    int unsummed;
     double min_det;
-    dual_self_energy(p, &full_diag_vertex_, truncated, min_det);
+    dual_self_energy(p, &full_diag_vertex_, unsummed, min_det);
 }
 
 std::vector<gk_type> const& ladder_df::full_diag_vertex() const

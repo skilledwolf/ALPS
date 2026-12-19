@@ -42,6 +42,7 @@ matrix_type bethe_salpeter::second_order() const { return vertex_ * bubble_.asDi
 std::complex<double> bethe_salpeter::leading_eigenvalue() const
 {
     const matrix_type v_chi = vertex_ * bubble_.asDiagonal();
+    if (!v_chi.allFinite()) return std::numeric_limits<double>::quiet_NaN();
     Eigen::ComplexEigenSolver<matrix_type> es(v_chi, false);
     if (es.info() != Eigen::Success) throw std::runtime_error("Bethe-Salpeter equation: eigenvalue solver failed");
     auto const& ev = es.eigenvalues();
