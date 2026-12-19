@@ -2,14 +2,26 @@
 
 #include <opendf/ladder_df.hpp>
 
+#include <filesystem>
+#include <string>
+#include <unistd.h>
+
 namespace opendf_test {
+
+/// A file name in the temporary directory; the file is removed first.
+inline std::string temp_file(std::string const& name)
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / ("opendf_test_" + std::to_string(::getpid()) + "_" + name);
+    std::filesystem::remove(path);
+    return path.string();
+}
 
 /// Parameters for a quiet run.
 inline opendf::df_parameters quiet()
 {
     opendf::df_parameters p;
     p.verbose = false;
-    p.diff_stream = "";
     return p;
 }
 

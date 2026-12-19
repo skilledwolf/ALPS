@@ -108,3 +108,34 @@ TEST(input, missing_bosonic_frequency)
     p.nbosonic = 1;
     EXPECT_NO_THROW(df.run(p));
 }
+
+// Only one half of the frequencies: the sums over the grid would be wrong.
+TEST(input, asymmetric_fermionic_grid)
+{
+    df_input in = opendf_test::empty_input(1.0, 4, 1);
+    in.fgrid = matsubara_grid(true, 1.0, 0, 8);
+    EXPECT_THROW(in.check(), std::invalid_argument);
+}
+
+// Delta = 0 and a k-point with e(k) = 0: the bare dual Green's function vanishes there
+// (up to rounding). Nothing may become NaN because of it.
+TEST(input, vanishing_bare_dual_green_function)
+{
+    df_input in = atomic_limit_input(2.0, 1.0, 8, 1);
+    in.delta.setZero();
+    ladder_df df(in, lattice::from_name("square", 1.0), 4); // (pi/2, pi/2) is on the mesh
+    ASSERT_LT(std::abs(df.gd0()(df.mesh().flat({1, 1}), 0)), 1e-15);
+    df_parameters p = opendf_test::quiet();
+    const gw_type delta_update = df.run(p);
+    EXPECT_TRUE(df.status().finite);
+    EXPECT_TRUE(df.sigma_d().allFinite());
+    EXPECT_TRUE(df.glat().allFinite());
+    EXPECT_TRUE(df.sigma_lat(0.0).allFinite());
+    EXPECT_TRUE(delta_update.allFinite());
+}
+
+TEST(status, not_valid_before_run)
+{
+    ladder_df df(atomic_limit_input(4.0, 1.0, 8, 1), lattice::from_name("square", 1.0), 4);
+    EXPECT_FALSE(df.status().ladder_valid());
+}

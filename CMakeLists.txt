@@ -9,8 +9,13 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # ALPS provides the parameter and HDF5 libraries (ALPS::params, ALPS::hdf5).
-find_package(ALPS REQUIRED)
-find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+# Inside the ALPS source tree the targets exist already.
+if(NOT TARGET ALPS::hdf5)
+  find_package(ALPS REQUIRED)
+endif()
+if(NOT TARGET Eigen3::Eigen)
+  find_package(Eigen3 REQUIRED NO_MODULE)
+endif()
 
 # FFTW3 (double precision)
 find_path(FFTW3_INCLUDE_DIR fftw3.h HINTS ${FFTW_ROOT} $ENV{FFTW_ROOT} PATH_SUFFIXES include)

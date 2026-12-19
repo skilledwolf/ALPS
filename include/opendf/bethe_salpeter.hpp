@@ -16,7 +16,9 @@ using matrix_type = Eigen::MatrixXcd;
 /// physical meaning. Neither solver hides that: check converged() or leading_eigenvalue().
 class bethe_salpeter {
 public:
+    /// The vertex is not copied and must outlive this object.
     bethe_salpeter(Eigen::VectorXcd const& bubble, matrix_type const& vertex);
+    bethe_salpeter(Eigen::VectorXcd const&, matrix_type&&) = delete;
 
     /// F by LU decomposition of (1 - V chi). If det is given, it receives det(1 - V chi).
     /// The result is meaningless if the matrix is singular: check the determinant or

@@ -52,7 +52,8 @@ void define_parameters(alps::params& p)
         .define<int>("n_bs_iter", 100, "maximum number of Bethe-Salpeter iterations (with eval_bs_sc)")
         .define<double>("bs_mix", 1.0, "mixing between Bethe-Salpeter iterations (with eval_bs_sc)")
         .define<bool>("allow_bs_divergence", false,
-                      "save the results (flagged) even if the ladder series diverges or was cut off at n_bs_iter")
+                      "save the results (flagged in /df/status) even if the ladder series diverges, was cut off at n_bs_iter, or the result is not finite")
+        .define<std::string>("diff_file", "", "text file for the convergence history (none if empty)")
         .define<bool>("save_susc", true, "save susceptibilities")
         .define<bool>("add_lattice_bubble", false,
                       "add the lattice bubble to the susceptibility. It is summed over the frequencies of the grid "
@@ -104,6 +105,26 @@ std::string point_name(kmesh const& mesh, int flat)
     return s.str();
 }
 
+/// Replaces /df by the parameters and the status of the run.
+void write_status(alps::hdf5::archive& ar, ladder_df const& df, alps::params const& p)
+{
+    const std::string top = "/df";
+    df_status const& st = df.status();
+    if (ar.is_group(top)) ar.delete_group(top); // no leftovers of an earlier run
+    ar[top + "/parameters"] << p;
+    ar[top + "/status/iterations"] << st.iterations;
+    ar[top + "/status/nbosonic"] << st.nbosonic;
+    ar[top + "/status/converged"] << st.converged;
+    ar[top + "/status/diff"] << st.diff;
+    ar[top + "/status/mixing"] << st.mixing;
+    ar[top + "/status/dmft_mismatch"] << st.dmft_mismatch;
+    ar[top + "/status/bs_unsummed"] << st.bs_unsummed;
+    ar[top + "/status/max_eigenvalue"] << st.max_eigenvalue;
+    ar[top + "/status/divergent_points"] << st.divergent_points;
+    ar[top + "/status/finite"] << st.finite;
+    ar[top + "/status/ladder_valid"] << st.ladder_valid();
+}
+
 void save(ladder_df const& df, gw_type const& delta_update, alps::params const& p)
 {
     const std::string output_file = p["output"];
@@ -113,23 +134,10 @@ void save(ladder_df const& df, gw_type const& delta_update, alps::params const& 
     matsubara_grid const& bgrid = df.bgrid();
     kmesh const& mesh = df.mesh();
     const int w0 = fgrid.index(std::min(std::max(0, fgrid.n_min), fgrid.n_max()));
-    df_status const& st = df.status();
 
     std::cout << "Saving data to " << output_file << top << std::endl;
     alps::hdf5::archive ar(output_file, "w");
-    if (ar.is_group(top)) ar.delete_group(top); // no leftovers of an earlier run
-
-    ar[top + "/parameters"] << p;
-
-    ar[top + "/status/iterations"] << st.iterations;
-    ar[top + "/status/converged"] << st.converged;
-    ar[top + "/status/diff"] << st.diff;
-    ar[top + "/status/mixing"] << st.mixing;
-    ar[top + "/status/dmft_mismatch"] << st.dmft_mismatch;
-    ar[top + "/status/bs_unsummed"] << st.bs_unsummed;
-    ar[top + "/status/max_eigenvalue"] << st.max_eigenvalue;
-    ar[top + "/status/divergent_points"] << st.divergent_points;
-    ar[top + "/status/ladder_valid"] << st.ladder_valid();
+    write_status(ar, df, p);
 
     io::write(ar, top + "/delta_update", fgrid, delta_update);
 
@@ -219,6 +227,7 @@ int run(alps::params& p)
     dp.eval_bs_sc = p["eval_bs_sc"];
     dp.n_bs_iter = p["n_bs_iter"];
     dp.bs_mix = p["bs_mix"];
+    dp.diff_stream = p["diff_file"].as<std::string>();
 
     ladder_df df(std::move(in), lat, p["kpts"]);
 
@@ -227,6 +236,20 @@ int run(alps::params& p)
             throw std::runtime_error("Cannot resume: no file " + output_file);
         alps::hdf5::archive ar(output_file, "r");
         if (!ar.is_group("/df/gd")) throw std::runtime_error("Cannot resume: no /df/gd in " + output_file);
+        // The dual Green's function of another model is not a starting point one would choose
+        // on purpose.
+        if (ar.is_data("/df/parameters/lattice")) {
+            std::string old_lattice;
+            double old_t = 0, old_tp = 0;
+            ar["/df/parameters/lattice"] >> old_lattice;
+            ar["/df/parameters/t"] >> old_t;
+            ar["/df/parameters/tp"] >> old_tp;
+            if (old_lattice != p["lattice"].as<std::string>() || old_t != p["t"].as<double>() ||
+                old_tp != p["tp"].as<double>())
+                throw std::runtime_error("Cannot resume: /df of " + output_file + " was computed for lattice " +
+                                         old_lattice + ", t = " + std::to_string(old_t) + ", tp = " +
+                                         std::to_string(old_tp));
+        }
         std::cout << "Resuming from /df/gd of " << output_file << std::endl;
         df.set_gd(io::read_gk(ar, "/df/gd", df.fgrid(), df.mesh()));
     }
@@ -239,28 +262,35 @@ int run(alps::params& p)
     p["run_time"] = int(ms);
 
     df_status const& st = df.status();
-    int exit_code = 0;
+    if (st.nbosonic < p["nbosonic"].as<int>())
+        std::cerr << "Warning: nbosonic = " << p["nbosonic"].as<int>() << " was requested, but the vertex only has "
+                  << st.nbosonic << " non-negative bosonic frequencies; using those." << std::endl;
     if (!st.converged)
         std::cerr << "Warning: the dual fermion iterations did NOT converge: after " << st.iterations
-                  << " iteration(s) the dual Green's function still changes by " << st.diff << " (df_sc_cutoff = "
-                  << dp.df_sc_cutoff << ")." << std::endl;
-    {
-        std::cout << "Largest leading eigenvalue of the ladder: " << st.max_eigenvalue << std::endl;
-        if (!st.ladder_valid()) {
+                  << " iteration(s) the residual of the dual Green's function is " << st.diff << " (df_sc_cutoff = "
+                  << dp.df_sc_cutoff << "). See /df/status/converged." << std::endl;
+    std::cout << "Largest leading eigenvalue of the ladder: " << st.max_eigenvalue << std::endl;
+    if (!st.ladder_valid()) {
+        if (!st.finite)
+            std::cerr << "Error: the result contains NaN or infinite values." << std::endl;
+        if (st.divergent_points > 0 || st.bs_unsummed > 0)
             std::cerr << "Error: the ladder series diverges or was not summed: " << st.divergent_points
                       << " (W, q, channel) point(s) have a leading eigenvalue >= 1 (largest: " << st.max_eigenvalue
                       << "), and at " << st.bs_unsummed
                       << " point(s) of the last iteration the series could not be summed.\n"
-                         "The result is not a ladder dual fermion solution. This happens close to or beyond an "
-                         "instability of the DMFT solution, or with eval_bs_sc and too few n_bs_iter."
+                         "This happens close to or beyond an instability of the DMFT solution, or with eval_bs_sc "
+                         "and too few n_bs_iter."
                       << std::endl;
-            if (!p["allow_bs_divergence"].as<bool>()) {
-                std::cerr << "Nothing was saved. Set allow_bs_divergence=1 to save the flagged result anyway." << std::endl;
-                return 2;
-            }
-            exit_code = 0;
-            std::cerr << "allow_bs_divergence is set: saving, with /df/status/ladder_valid = 0." << std::endl;
+        std::cerr << "The result is not a ladder dual fermion solution." << std::endl;
+        if (!p["allow_bs_divergence"].as<bool>()) {
+            // Leave no result behind, old or new: only the status.
+            alps::hdf5::archive ar(output_file, "w");
+            write_status(ar, df, p);
+            std::cerr << "No results were saved, only /df/status. Set allow_bs_divergence=1 to save the flagged "
+                         "result anyway." << std::endl;
+            return 2;
         }
+        std::cerr << "allow_bs_divergence is set: saving, with /df/status/ladder_valid = 0." << std::endl;
     }
 
     if (p["fluct_diag"].as<bool>()) {
@@ -268,7 +298,7 @@ int run(alps::params& p)
         df.compute_full_diag_vertex(dp);
     }
     save(df, delta_update, p);
-    return exit_code;
+    return 0;
 }
 
 } // namespace

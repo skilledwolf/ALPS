@@ -47,8 +47,12 @@ std::complex<double> bethe_salpeter::leading_eigenvalue() const
     if (es.info() != Eigen::Success) throw std::runtime_error("Bethe-Salpeter equation: eigenvalue solver failed");
     auto const& ev = es.eigenvalues();
     std::complex<double> lead = ev[0];
-    for (Eigen::Index i = 1; i < ev.size(); ++i)
-        if (ev[i].real() > lead.real()) lead = ev[i];
+    for (Eigen::Index i = 1; i < ev.size(); ++i) {
+        // of a (numerically) degenerate pair, e.g. complex conjugates: the larger imaginary part
+        const double tie = 1e-10 * (1.0 + std::abs(lead.real()));
+        if (ev[i].real() > lead.real() + tie || (ev[i].real() > lead.real() - tie && ev[i].imag() > lead.imag()))
+            lead = ev[i];
+    }
     return lead;
 }
 

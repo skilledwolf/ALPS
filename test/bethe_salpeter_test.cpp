@@ -46,6 +46,20 @@ TEST(bethe_salpeter, iteration_matches_inversion_for_a_full_matrix)
     EXPECT_LT((f - f_iter).norm(), 1e-6);
 }
 
+// A constant (rank-one) vertex c gives F = c / (1 - c sum_w chi(w)) in every element.
+TEST(bethe_salpeter, constant_vertex_closed_form)
+{
+    const int n = 5;
+    Eigen::VectorXcd chi(n);
+    for (int i = 0; i < n; ++i) chi[i] = std::complex<double>(0.05 * (i + 1), -0.02 * i);
+    const std::complex<double> c(0.9, 0.1);
+    const matrix_type v = matrix_type::Constant(n, n, c);
+    bethe_salpeter bs(chi, v);
+    const std::complex<double> expected = c / (1.0 - c * chi.sum());
+    EXPECT_LT((bs.solve_inversion() - matrix_type::Constant(n, n, expected)).norm(), 1e-13);
+    EXPECT_NEAR(std::abs(bs.leading_eigenvalue() - c * chi.sum()), 0.0, 1e-13);
+}
+
 // Two eigenvalues beyond 1: the determinant of 1 - V chi is positive, so its sign does not
 // reveal the divergence; the leading eigenvalue does, and the iteration does not converge.
 TEST(bethe_salpeter, divergence_with_positive_determinant)
@@ -66,5 +80,5 @@ TEST(bethe_salpeter, size_mismatch)
 {
     Eigen::VectorXcd chi = Eigen::VectorXcd::Ones(2);
     matrix_type v = matrix_type::Zero(3, 3);
-    EXPECT_THROW(bethe_salpeter(chi, v), std::invalid_argument);
+    EXPECT_THROW({ bethe_salpeter bs(chi, v); }, std::invalid_argument);
 }

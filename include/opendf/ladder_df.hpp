@@ -37,22 +37,24 @@ struct df_input {
 
 struct df_parameters {
     double df_sc_mix = 1.0;       ///< mixing of the dual Green's function between iterations
-    double df_sc_cutoff = 1e-7;   ///< convergence threshold: mean |change of the dual Green's function|
+    double df_sc_cutoff = 1e-7;   ///< convergence threshold for the residual of the dual Dyson equation
     int df_sc_iter = 1000;        ///< maximum number of iterations
     bool update_df_mixing = true; ///< reduce the mixing when the iterations cycle
     int nbosonic = 1;             ///< bosonic frequencies W_m with |m| < nbosonic enter the self-energy
     bool eval_bs_sc = false;      ///< solve the ladder equation by iteration instead of inversion
     int n_bs_iter = 100;          ///< maximum iterations of the ladder equation (with eval_bs_sc)
     double bs_mix = 1.0;          ///< mixing of the ladder-equation iterations (with eval_bs_sc)
-    std::string diff_stream = "diffDF.dat"; ///< convergence history file; empty for none
+    std::string diff_stream; ///< convergence history file; empty for none
     bool verbose = true;
 };
 
 /// What happened in the last ladder_df::run.
 struct df_status {
+    bool evaluated = false;     ///< run() has completed
     int iterations = 0;
-    bool converged = false;     ///< the change of the dual G fell below df_sc_cutoff
-    double diff = 0.0;          ///< the last change of the dual G
+    int nbosonic = 0;           ///< bosonic frequencies |m| < nbosonic were used
+    bool converged = false;     ///< the residual of the dual Dyson equation fell below df_sc_cutoff
+    double diff = 0.0;          ///< the last residual: mean |G_dual from Dyson's equation - G_dual|
     double mixing = 1.0;        ///< the last mixing used
     double dmft_mismatch = 0.0; ///< max over w of |1/N sum_k G_dmft(w, k) - g(w)|
     /// Number of (W, q, channel) points of the last iteration where the ladder series could not
@@ -65,8 +67,11 @@ struct df_status {
     /// Number of (W, q, channel) points (symmetry classes) with a leading eigenvalue >= 1.
     int divergent_points = 0;
 
-    /// True if the result is the ladder sum at every point.
-    bool ladder_valid() const { return bs_unsummed == 0 && divergent_points == 0; }
+    /// False if the Green's functions or self-energies contain NaN or infinity.
+    bool finite = false;
+
+    /// True if the result is finite and is the ladder sum at every point.
+    bool ladder_valid() const { return evaluated && finite && bs_unsummed == 0 && divergent_points == 0; }
 };
 
 enum class channel { density, magnetic };

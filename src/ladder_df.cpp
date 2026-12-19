@@ -17,6 +17,10 @@ double mean_abs(gk_type const& a) { return a.abs().sum() / double(a.size()); }
 void df_input::check() const
 {
     if (!fgrid.fermionic || fgrid.size < 1) throw std::invalid_argument("df_input: fgrid must be a fermionic grid");
+    // The frequency sums run over the grid: it must hold w and -w together.
+    if (fgrid.n_min != -(fgrid.n_max() + 1))
+        throw std::invalid_argument("df_input: the fermionic grid must be symmetric, n = -N ... N-1, but is n = "
+                                    + std::to_string(fgrid.n_min) + " ... " + std::to_string(fgrid.n_max()));
     if (bgrid.fermionic || bgrid.size < 1) throw std::invalid_argument("df_input: bgrid must be a bosonic grid");
     if (std::abs(fgrid.beta - bgrid.beta) > 1e-8 * fgrid.beta)
         throw std::invalid_argument("df_input: the fermionic and bosonic grids have different temperatures");
@@ -93,7 +97,7 @@ gk_type ladder_df::sigma_lat(double mu) const
 {
     const gw_type s_dmft = sigma_dmft(mu);
     gk_type out(nk(), nw());
-    const bool non_zero = mean_abs(sigma_d_) > 1e-12;
+    const bool non_zero = !(mean_abs(sigma_d_) <= 1e-12); // also true for NaN, which must not be hidden
     for (int w = 0; w < nw(); ++w) {
         out.col(w).setConstant(s_dmft[w]);
         if (non_zero) out.col(w) += sigma_d_.col(w) / (sigma_d_.col(w) * in_.gw[w] + 1.0);
@@ -219,6 +223,7 @@ gw_type ladder_df::run(df_parameters const& p)
 
     eigenvalue_cache_.clear();
     full_diag_vertex_.clear();
+    status_.evaluated = false;
     const gk_type gd_initial = gd_;
     double mix = p.df_sc_mix;
     double diff = 1.0, diff_min = diff, min_det = 1.0;
@@ -230,8 +235,12 @@ gw_type ladder_df::run(df_parameters const& p)
         if (p.verbose) std::cout << "\nDF iteration " << iter << std::endl;
         sigma_d_ = dual_self_energy(p, nullptr, unsummed, min_det);
 
-        gk_type gd_new = mix / (1.0 / gd0_ - sigma_d_) + gd_ * (1.0 - mix); // Dyson equation
-        diff = mean_abs(gd_new - gd_);
+        // Dyson equation, in a form that is safe where the bare dual Green's function vanishes
+        const gk_type gd_dyson = gd0_ / (1.0 - gd0_ * sigma_d_);
+        // The residual of the self-consistency equation. (The original code measured the change
+        // of the mixed Green's function, which shrinks with the mixing.)
+        diff = mean_abs(gd_dyson - gd_);
+        gk_type gd_new = mix * gd_dyson + gd_ * (1.0 - mix);
         if (diff < diff_min - p.df_sc_cutoff / 10.) {
             diff_min = diff;
             diff_min_count = 0;
@@ -261,7 +270,17 @@ gw_type ladder_df::run(df_parameters const& p)
     status_.converged = diff <= p.df_sc_cutoff;
     status_.bs_unsummed = unsummed;
 
-    sigma_d_ = 1.0 / gd0_ - 1.0 / gd_;
+    // The dual self-energy that belongs to the final dual Green's function. Where the bare
+    // dual Green's function (nearly) vanishes, Dyson's equation does not determine it to any
+    // accuracy, and the value of the last evaluation is kept.
+    {
+        const gk_type last = sigma_d_;
+        const double tiny = 1e-10 * mean_abs(gd0_);
+        sigma_d_ = 1.0 / gd0_ - 1.0 / gd_;
+        for (Eigen::Index i = 0; i < sigma_d_.size(); ++i)
+            if (!(std::abs(gd0_.data()[i]) > tiny) || gd_.data()[i] == 0.0)
+                sigma_d_.data()[i] = iter > 0 ? last.data()[i] : 0.0;
+    }
     update_lattice_gf();
 
     // Updated hybridization function
@@ -288,14 +307,19 @@ gw_type ladder_df::run(df_parameters const& p)
         status_.max_eigenvalue = max_ev;
         status_.divergent_points = divergent;
     }
+    status_.nbosonic = nb;
+    status_.finite = gd_.allFinite() && sigma_d_.allFinite() && glat_.allFinite() && delta_out.allFinite();
+    status_.evaluated = true;
     return delta_out;
 }
 
 void ladder_df::update_lattice_gf()
 {
+    // G = [ (g + g sigma_d g)^-1 + delta - e(k) ]^-1, written such that it stays regular
+    // where delta = e(k).
     for (int w = 0; w < nw(); ++w) {
-        const Eigen::ArrayXcd denom = 1.0 / (in_.delta[w] - disp_.cast<std::complex<double>>());
-        glat_.col(w) = denom + denom / in_.gw[w] * gd_.col(w) / in_.gw[w] * denom;
+        const Eigen::ArrayXcd x = in_.gw[w] + in_.gw[w] * sigma_d_.col(w) * in_.gw[w];
+        glat_.col(w) = x / (1.0 + x * (in_.delta[w] - disp_.cast<std::complex<double>>()));
     }
 }
 

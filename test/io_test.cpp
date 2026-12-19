@@ -11,7 +11,7 @@ using namespace opendf;
 
 TEST(io, input_round_trip)
 {
-    const std::string file = "opendf_io_test.h5";
+    const std::string file = opendf_test::temp_file("opendf_io_test.h5");
     std::remove(file.c_str());
     df_input in = atomic_limit_input(4.0, 2.0, 6, 2);
     in.density_vertex[0](1, 2) += 0.5; // not symmetric in (nu1, nu2): a transposed read is caught below
@@ -36,7 +36,7 @@ TEST(io, input_round_trip)
 // Only paramagnetic input is supported: a spin-dependent Green's function is refused.
 TEST(io, spin_polarized_input_is_refused)
 {
-    const std::string file = "opendf_io_test_spin.h5";
+    const std::string file = opendf_test::temp_file("opendf_io_test_spin.h5");
     std::remove(file.c_str());
     const df_input in = atomic_limit_input(4.0, 2.0, 6, 1);
     {
@@ -52,7 +52,7 @@ TEST(io, spin_polarized_input_is_refused)
 
 TEST(io, gk_round_trip)
 {
-    const std::string file = "opendf_io_test_gk.h5";
+    const std::string file = opendf_test::temp_file("opendf_io_test_gk.h5");
     std::remove(file.c_str());
     ladder_df df(atomic_limit_input(4.0, 2.0, 6, 1), lattice::from_name("triangular", 1.0, 0.5), 4);
     {
