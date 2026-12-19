@@ -1,0 +1,294 @@
+// opendf: ladder dual fermion calculation for the Hubbard model.
+
+#include <opendf/io.hpp>
+#include <opendf/ladder_df.hpp>
+
+#include <alps/hdf5/archive.hpp>
+#include <alps/params.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <set>
+#include <sstream>
+
+using namespace opendf;
+
+namespace {
+
+void print_section(std::string const& str)
+{
+    std::cout << std::string(str.size(), '=') << "\n" << str << "\n" << std::string(str.size(), '=') << std::endl;
+}
+
+std::string lattice_list()
+{
+    std::string s;
+    for (auto const& n : lattice::names()) s += (s.empty() ? "" : ", ") + n;
+    return s;
+}
+
+void define_parameters(alps::params& p)
+{
+    p.description("Ladder dual fermion approximation for the Hubbard model.");
+    p.define<std::string>("lattice", "lattice: " + lattice_list())
+        .define<double>("t", 1.0, "nearest-neighbor hopping")
+        .define<double>("tp", 0.0,
+                        "next-nearest-neighbor hopping (square_nnn), or hopping along one diagonal (triangular; 1 "
+                        "gives the isotropic triangular lattice)")
+        .define<int>("kpts", 16, "number of k-points along each axis of the Brillouin zone")
+        .define<double>("mu", 0.0, "chemical potential; only shifts the self-energies that are saved")
+        .define<std::string>("input", "output.h5", "input file with the impurity Green's function and vertices")
+        .define<std::string>("inp_section", "dmft", "group of the input file to read")
+        .define<std::string>("output", "output.h5", "output file (may be the input file); the group /df is replaced")
+        .define<bool>("resume", false, "start from the dual Green's function /df/gd of the output file")
+        .define<double>("df_sc_mix", 1.0, "mixing between dual fermion iterations")
+        .define<double>("df_sc_cutoff", 1e-7, "convergence threshold for the dual Green's function")
+        .define<int>("df_sc_iter", 1000, "maximum number of dual fermion iterations")
+        .define<bool>("update_df_mixing", true, "reduce the mixing when the iterations cycle")
+        .define<int>("nbosonic", 1, "number of non-negative bosonic frequencies to use (at most as many as the vertex has)")
+        .define<bool>("eval_bs_sc", false, "solve the Bethe-Salpeter equation by iteration instead of inversion")
+        .define<int>("n_bs_iter", 100, "maximum number of Bethe-Salpeter iterations")
+        .define<double>("bs_mix", 1.0, "mixing between Bethe-Salpeter iterations")
+        .define<bool>("allow_bs_divergence", false,
+                      "save the results (flagged) even where the ladder diverges and was truncated after n_bs_iter iterations")
+        .define<bool>("save_susc", true, "save susceptibilities")
+        .define<bool>("add_lattice_bubble", false,
+                      "add the lattice bubble to the susceptibility. It is summed over the frequencies of the grid "
+                      "only, which converges slowly: consider adding it yourself")
+        .define<bool>("fluct_diag", false, "perform fluctuation diagnostics")
+        .define<bool>("legacy", false, "TEMPORARY: numerics of the original OpenDF");
+}
+
+std::string susc_name(matsubara_grid const& bgrid, int ib) { return "_W" + std::to_string(bgrid.value(ib).imag()); }
+
+/// The k-points of the fluctuation diagnostics: (pi/2, ..., pi/2) and (pi, 0, ..., 0); on the
+/// square lattices also the crossings of the non-interacting Fermi surface e(k) = mu with the
+/// lines kx = pi and kx = ky.
+std::vector<int> fluctuation_points(lattice const& lat, kmesh const& mesh, double mu)
+{
+    std::vector<std::vector<double>> pts;
+    pts.push_back(std::vector<double>(mesh.dim, pi / 2));
+    std::vector<double> p(mesh.dim, 0.0);
+    p[0] = pi;
+    pts.push_back(p);
+    const bool square = mesh.dim == 2 && lat.type() != lattice::kind::triangular;
+    if (square) {
+        const double t = lat.t(), tp = lat.tp();
+        const double c1 = (mu - 2 * t) / (4 * tp - 2 * t); // cos ky at kx = pi
+        if (std::abs(c1) <= 1) pts.push_back({pi, std::acos(c1)});
+        // kx = ky = k: 4 tp c^2 + 4 t c + mu = 0 for c = cos k
+        double c2 = std::numeric_limits<double>::quiet_NaN();
+        if (tp == 0)
+            c2 = -mu / (4 * t);
+        else if (t * t - tp * mu >= 0)
+            c2 = (-t + std::sqrt(t * t - tp * mu)) / (2 * tp);
+        if (std::abs(c2) <= 1) pts.push_back({std::acos(c2), std::acos(c2)});
+    }
+    std::vector<int> out;
+    std::set<int> seen;
+    for (auto const& k : pts) {
+        std::vector<int> idx(mesh.dim);
+        for (int d = 0; d < mesh.dim; ++d) idx[d] = mesh.nearest(k[d]);
+        const int flat = mesh.flat(idx);
+        if (seen.insert(flat).second) out.push_back(flat);
+    }
+    return out;
+}
+
+std::string point_name(kmesh const& mesh, int flat)
+{
+    std::ostringstream s;
+    const std::vector<int> idx = mesh.indices(flat);
+    for (int d = 0; d < mesh.dim; ++d) s << (d ? "_" : "") << mesh.value(idx[d]);
+    return s.str();
+}
+
+void save(ladder_df const& df, gw_type const& delta_update, alps::params const& p, df_parameters const& dp)
+{
+    const std::string output_file = p["output"];
+    const std::string top = "/df";
+    const double mu = p["mu"];
+    const bool legacy = p["legacy"];
+    matsubara_grid const& fgrid = df.fgrid();
+    matsubara_grid const& bgrid = df.bgrid();
+    kmesh const& mesh = df.mesh();
+    const int w0 = fgrid.index(std::min(std::max(0, fgrid.n_min), fgrid.n_max()));
+    df_status const& st = df.status();
+
+    std::cout << "Saving data to " << output_file << top << std::endl;
+    alps::hdf5::archive ar(output_file, "w");
+    if (ar.is_group(top)) ar.delete_group(top); // no leftovers of an earlier run
+
+    ar[top + "/parameters"] << p;
+
+    ar[top + "/status/iterations"] << st.iterations;
+    ar[top + "/status/converged"] << st.converged;
+    ar[top + "/status/diff"] << st.diff;
+    ar[top + "/status/mixing"] << st.mixing;
+    ar[top + "/status/dmft_mismatch"] << st.dmft_mismatch;
+    ar[top + "/status/bs_truncated"] << st.bs_truncated;
+    ar[top + "/status/max_eigenvalue"] << st.max_eigenvalue;
+    ar[top + "/status/divergent_points"] << st.divergent_points;
+    ar[top + "/status/ladder_valid"] << st.ladder_valid();
+
+    io::write(ar, top + "/delta_update", fgrid, delta_update);
+
+    // dual quantities
+    io::write(ar, top + "/gd", fgrid, mesh, df.gd());
+    io::write(ar, top + "/gd0", fgrid, mesh, df.gd0());
+    io::write(ar, top + "/sigma_d", fgrid, mesh, df.sigma_d());
+
+    const gk_type dual_bubbles0 = df.bubbles(df.gd0(), 0);
+    const gk_type dual_bubbles = df.bubbles(df.gd(), 0);
+    io::write(ar, top + "/dual_bubble0_W0", fgrid, mesh, dual_bubbles0);
+    io::write(ar, top + "/dual_bubble_W0", fgrid, mesh, dual_bubbles);
+    io::write(ar, top + "/dual_bubble0_W0_w0", mesh, dual_bubbles0.col(w0));
+    io::write(ar, top + "/dual_bubble_W0_w0", mesh, dual_bubbles.col(w0));
+
+    // lattice Green's function and self-energy
+    io::write(ar, top + "/glat", fgrid, mesh, df.glat());
+    io::write(ar, top + "/gloc", fgrid, df.glat_loc());
+    const gk_type sigma_lat = df.sigma_lat(legacy ? 0.0 : mu);
+    io::write(ar, top + "/sigma_lat", fgrid, mesh, sigma_lat);
+    gw_type sigma_local(fgrid.size);
+    for (int w = 0; w < fgrid.size; ++w) sigma_local[w] = sigma_lat.col(w).sum() / double(mesh.size());
+    io::write(ar, top + "/sigma_local", fgrid, sigma_local);
+    io::write(ar, top + "/sigma_w0", mesh, sigma_lat.col(w0));
+    io::write(ar, top + "/sigma_d_w0", mesh, df.sigma_d().col(w0));
+    io::write(ar, top + "/sigma_dmft", fgrid, df.sigma_dmft(mu));
+
+    // susceptibilities and leading eigenvalues of the ladder
+    if (p["save_susc"].as<bool>()) {
+        const bool add_bubble = p["add_lattice_bubble"];
+        mesh_fft fft(mesh.dim, mesh.n);
+        int n_divergent = 0;
+        for (int ib = 0; ib < bgrid.size; ++ib) {
+            const int m = bgrid.n(ib);
+            const Eigen::ArrayXcd spin = df.susceptibility(channel::magnetic, m, add_bubble);
+            if (spin.abs().mean() < 1e-12) continue; // nothing at this frequency (false for NaN)
+            const Eigen::ArrayXcd charge = df.susceptibility(channel::density, m, add_bubble);
+            const std::string w = susc_name(bgrid, ib);
+            io::write(ar, top + "/spin_susc" + w + "_k", mesh, spin);
+            io::write(ar, top + "/charge_susc" + w + "_k", mesh, charge);
+            io::write(ar, top + "/spin_susc" + w + "_r", mesh, fft.backward(spin), true);
+            io::write(ar, top + "/charge_susc" + w + "_r", mesh, fft.backward(charge), true);
+            if (!legacy) {
+                io::write(ar, top + "/spin_eigenvalue" + w + "_k", mesh, df.leading_eigenvalues(channel::magnetic, m));
+                io::write(ar, top + "/charge_eigenvalue" + w + "_k", mesh, df.leading_eigenvalues(channel::density, m));
+                n_divergent += static_cast<int>((!spin.isFinite()).count() + (!charge.isFinite()).count());
+            }
+        }
+        if (n_divergent > 0)
+            std::cerr << "Warning: the ladder diverges (leading eigenvalue >= 1) at " << n_divergent
+                      << " susceptibility points; they are saved as NaN." << std::endl;
+    }
+
+    if (p["fluct_diag"].as<bool>()) {
+        const std::vector<int> pts = fluctuation_points(df.lat(), mesh, mu);
+        io::write(ar, top + "/fluct_diag/full_diag_dual_vertex", bgrid, fgrid, mesh, df.full_diag_vertex());
+        const auto data = df.fluctuation_diagnostics(pts, true);
+        for (size_t ik = 0; ik < pts.size(); ++ik) {
+            const std::string postfix = point_name(mesh, pts[ik]);
+            std::cout << "--> fluctuation diagnostics at k = " << postfix << std::endl;
+            io::write(ar, top + "/fluct_diag/sigma_d_" + postfix, bgrid, fgrid, mesh, data.first[ik]);
+            io::write(ar, top + "/fluct_diag/sigma_lat_" + postfix, bgrid, fgrid, mesh, data.second[ik]);
+        }
+    }
+    (void)dp;
+}
+
+int run(alps::params& p)
+{
+    const std::string input_name = p["input"];
+    const std::string section = p["inp_section"];
+    const std::string output_file = p["output"];
+    if (!p.exists("lattice")) throw std::invalid_argument("Parameter 'lattice' is required: " + lattice_list());
+    const lattice lat = lattice::from_name(p["lattice"].as<std::string>(), p["t"], p["tp"]);
+    print_section("Ladder dual fermions on the " + p["lattice"].as<std::string>() + " lattice");
+
+    std::cout << "Reading data from " << input_name << " /" << section << std::endl;
+    df_input in = io::read_input(input_name, section);
+    p["beta"] = in.fgrid.beta;
+    print_section("parameters");
+    std::cout << p << std::flush;
+    std::cout << "temperature = " << 1.0 / in.fgrid.beta << "\n" << std::endl;
+
+    df_parameters dp;
+    dp.df_sc_mix = p["df_sc_mix"];
+    dp.df_sc_cutoff = p["df_sc_cutoff"];
+    dp.df_sc_iter = p["df_sc_iter"];
+    dp.update_df_mixing = p["update_df_mixing"];
+    dp.nbosonic = p["nbosonic"];
+    dp.eval_bs_sc = p["eval_bs_sc"];
+    dp.n_bs_iter = p["n_bs_iter"];
+    dp.bs_mix = p["bs_mix"];
+    dp.legacy = p["legacy"];
+
+    ladder_df df(std::move(in), lat, p["kpts"]);
+
+    if (p["resume"].as<bool>()) {
+        if (!std::filesystem::exists(output_file))
+            throw std::runtime_error("Cannot resume: no file " + output_file);
+        alps::hdf5::archive ar(output_file, "r");
+        if (!ar.is_group("/df/gd")) throw std::runtime_error("Cannot resume: no /df/gd in " + output_file);
+        std::cout << "Resuming from /df/gd of " << output_file << std::endl;
+        df.set_gd(io::read_gk(ar, "/df/gd", df.fgrid(), df.mesh()));
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    const gw_type delta_update = df.run(dp);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    std::cout << "Calculation lasted : " << ms / 3600000 << "h " << (ms / 60000) % 60 << "m " << (ms / 1000) % 60
+              << "s " << ms % 1000 << "ms " << std::endl;
+    p["run_time"] = int(ms);
+
+    df_status const& st = df.status();
+    int exit_code = 0;
+    if (!st.converged)
+        std::cerr << "Warning: the dual fermion iterations did NOT converge: after " << st.iterations
+                  << " iteration(s) the dual Green's function still changes by " << st.diff << " (df_sc_cutoff = "
+                  << dp.df_sc_cutoff << ")." << std::endl;
+    if (!dp.legacy) {
+        std::cout << "Largest leading eigenvalue of the ladder: " << st.max_eigenvalue << std::endl;
+        if (!st.ladder_valid()) {
+            std::cerr << "Error: the ladder series diverges: " << st.divergent_points
+                      << " (W, q, channel) point(s) have a leading eigenvalue >= 1 (largest: " << st.max_eigenvalue
+                      << "), and " << st.bs_truncated
+                      << " point(s) of the last iteration were truncated after n_bs_iter iterations.\n"
+                         "The result is not a ladder dual fermion solution. This happens close to or beyond an "
+                         "instability of the DMFT solution."
+                      << std::endl;
+            if (!p["allow_bs_divergence"].as<bool>()) {
+                std::cerr << "Nothing was saved. Set allow_bs_divergence=1 to save the flagged result anyway." << std::endl;
+                return 2;
+            }
+            exit_code = 0;
+            std::cerr << "allow_bs_divergence is set: saving, with /df/status/ladder_valid = 0." << std::endl;
+        }
+    }
+
+    if (p["fluct_diag"].as<bool>()) {
+        std::cout << "Extracting the full equal-fermionic-frequency vertex" << std::endl;
+        df.compute_full_diag_vertex(dp);
+    }
+    save(df, delta_update, p, dp);
+    return exit_code;
+}
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    try {
+        alps::params p(argc, argv);
+        define_parameters(p);
+        if (p.help_requested(std::cout)) return 0;
+        if (p.has_missing(std::cerr)) return 1;
+        return run(p);
+    } catch (std::exception const& e) {
+        std::cerr << "Error: " << e.what() << std::endl;
+        return 1;
+    }
+}
