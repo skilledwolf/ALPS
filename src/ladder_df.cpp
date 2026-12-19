@@ -186,9 +186,7 @@ gk_type ladder_df::dual_self_energy(df_parameters const& p, std::vector<gk_type>
                     if (!(det.real() >= std::numeric_limits<double>::epsilon())) ++unsummed;
                 }
                 // The second-order diagram is contained in both channels: subtract half of it.
-                matrix_type second = bs.second_order();
-                if (legacy_) second += *v; // the original code also subtracted half of the first order
-                diag[ic++] = (full.diagonal() - 0.5 * second.diagonal()).array();
+                diag[ic++] = (full.diagonal() - 0.5 * bs.second_order().diagonal()).array();
             }
             const Eigen::ArrayXcd value = 0.5 * (3.0 * diag[0] + diag[1]);
             for (int q1 : members) full_vertex.row(q1) = value.transpose();
@@ -207,7 +205,6 @@ gk_type ladder_df::dual_self_energy(df_parameters const& p, std::vector<gk_type>
 
 gw_type ladder_df::run(df_parameters const& p)
 {
-    legacy_ = p.legacy;
     const int nb = nbosonic_used(p);
     if (p.verbose) {
         std::cout << "Starting ladder dual fermion calculations" << std::endl;
@@ -354,7 +351,6 @@ Eigen::ArrayXcd ladder_df::susceptibility(channel c, int m, bool add_lattice_bub
 
 void ladder_df::compute_full_diag_vertex(df_parameters const& p)
 {
-    legacy_ = p.legacy;
     int unsummed;
     double min_det;
     dual_self_energy(p, &full_diag_vertex_, unsummed, min_det);

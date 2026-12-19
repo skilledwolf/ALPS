@@ -57,8 +57,7 @@ void define_parameters(alps::params& p)
         .define<bool>("add_lattice_bubble", false,
                       "add the lattice bubble to the susceptibility. It is summed over the frequencies of the grid "
                       "only, which converges slowly: consider adding it yourself")
-        .define<bool>("fluct_diag", false, "perform fluctuation diagnostics")
-        .define<bool>("legacy", false, "TEMPORARY: numerics of the original OpenDF");
+        .define<bool>("fluct_diag", false, "perform fluctuation diagnostics");
 }
 
 std::string susc_name(matsubara_grid const& bgrid, int ib) { return "_W" + std::to_string(bgrid.value(ib).imag()); }
@@ -105,7 +104,7 @@ std::string point_name(kmesh const& mesh, int flat)
     return s.str();
 }
 
-void save(ladder_df const& df, gw_type const& delta_update, alps::params const& p, df_parameters const& dp)
+void save(ladder_df const& df, gw_type const& delta_update, alps::params const& p)
 {
     const std::string output_file = p["output"];
     const std::string top = "/df";
@@ -193,7 +192,6 @@ void save(ladder_df const& df, gw_type const& delta_update, alps::params const& 
             io::write(ar, top + "/fluct_diag/sigma_lat_" + postfix, bgrid, fgrid, mesh, data.second[ik]);
         }
     }
-    (void)dp;
 }
 
 int run(alps::params& p)
@@ -221,7 +219,6 @@ int run(alps::params& p)
     dp.eval_bs_sc = p["eval_bs_sc"];
     dp.n_bs_iter = p["n_bs_iter"];
     dp.bs_mix = p["bs_mix"];
-    dp.legacy = p["legacy"];
 
     ladder_df df(std::move(in), lat, p["kpts"]);
 
@@ -270,7 +267,7 @@ int run(alps::params& p)
         std::cout << "Extracting the full equal-fermionic-frequency vertex" << std::endl;
         df.compute_full_diag_vertex(dp);
     }
-    save(df, delta_update, p, dp);
+    save(df, delta_update, p);
     return exit_code;
 }
 

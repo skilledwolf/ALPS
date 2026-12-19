@@ -46,7 +46,6 @@ struct df_parameters {
     double bs_mix = 1.0;          ///< mixing of the ladder-equation iterations (with eval_bs_sc)
     std::string diff_stream = "diffDF.dat"; ///< convergence history file; empty for none
     bool verbose = true;
-    bool legacy = false; ///< TEMPORARY: reproduce the numerics of the original OpenDF
 };
 
 /// What happened in the last ladder_df::run.
@@ -150,7 +149,6 @@ private:
     gk_type gd0_, gd_, sigma_d_, glat_;
     std::vector<gk_type> full_diag_vertex_;
     df_status status_;
-    bool legacy_ = false;
     mutable std::map<std::pair<int, int>, Eigen::ArrayXcd> eigenvalue_cache_;
 };
 
