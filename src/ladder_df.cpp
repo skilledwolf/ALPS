@@ -185,11 +185,7 @@ gk_type ladder_df::dual_self_energy(df_parameters const& p, std::vector<gk_type>
                     // ladder series diverges. The inverse is kept (it is the only finite
                     // candidate, and later iterations may return below the instability),
                     // but the point is counted.
-                    if (!(det.real() >= std::numeric_limits<double>::epsilon())) {
-                        ++unsummed;
-                        // The original code summed n_bs_iter terms of the divergent series instead.
-                        if (legacy_) full = bs.solve_iterations(p.n_bs_iter, p.bs_mix);
-                    }
+                    if (!(det.real() >= std::numeric_limits<double>::epsilon())) ++unsummed;
                 }
                 // The second-order diagram is contained in both channels: subtract half of it.
                 matrix_type second = bs.second_order();
@@ -282,7 +278,7 @@ gw_type ladder_df::run(df_parameters const& p)
     }
 
     // Is the result the ladder sum? Check the leading eigenvalues for the final dual G.
-    if (!legacy_) {
+    {
         double max_ev = -std::numeric_limits<double>::infinity();
         int divergent = 0;
         for (int m = -nb + 1; m < nb; ++m)
@@ -339,23 +335,19 @@ Eigen::ArrayXcd ladder_df::susceptibility(channel c, int m, bool add_lattice_bub
     const gk_type gdl_bubbles = bubbles(gdl, m);
     gk_type lattice_bubbles;
     if (add_lattice_bubble) lattice_bubbles = bubbles(glat_, m);
-    Eigen::ArrayXcd eigenvalues;
-    if (!legacy_) eigenvalues = leading_eigenvalues(c, m);
+    const Eigen::ArrayXcd eigenvalues = leading_eigenvalues(c, m);
 
     Eigen::ArrayXcd out(nk());
     for (auto const& members : classes_) {
         const int q = members.front();
         const Eigen::VectorXcd chi = dual_bubbles.row(q).transpose().matrix();
         const Eigen::VectorXcd gdl_bubble = gdl_bubbles.row(q).transpose().matrix();
-        std::complex<double> susc;
-        std::complex<double> det;
-        const matrix_type full = bethe_salpeter(chi, v).solve_inversion(&det);
-        const bool ok = legacy_ ? det.real() > 0 : eigenvalues[q].real() < 1.0;
-        if (ok) {
+        // No number where the ladder diverges.
+        std::complex<double> susc = std::numeric_limits<double>::quiet_NaN();
+        if (eigenvalues[q].real() < 1.0) {
+            const matrix_type full = bethe_salpeter(chi, v).solve_inversion();
             susc = (gdl_bubble.transpose() * full * gdl_bubble)(0, 0) * norm;
             if (add_lattice_bubble) susc += lattice_bubbles.row(q).sum() * norm;
-        } else {
-            susc = legacy_ ? -1.0 : std::numeric_limits<double>::quiet_NaN();
         }
         for (int q1 : members) out[q1] = susc;
     }

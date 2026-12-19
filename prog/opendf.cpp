@@ -110,7 +110,6 @@ void save(ladder_df const& df, gw_type const& delta_update, alps::params const& 
     const std::string output_file = p["output"];
     const std::string top = "/df";
     const double mu = p["mu"];
-    const bool legacy = p["legacy"];
     matsubara_grid const& fgrid = df.fgrid();
     matsubara_grid const& bgrid = df.bgrid();
     kmesh const& mesh = df.mesh();
@@ -150,7 +149,7 @@ void save(ladder_df const& df, gw_type const& delta_update, alps::params const& 
     // lattice Green's function and self-energy
     io::write(ar, top + "/glat", fgrid, mesh, df.glat());
     io::write(ar, top + "/gloc", fgrid, df.glat_loc());
-    const gk_type sigma_lat = df.sigma_lat(legacy ? 0.0 : mu);
+    const gk_type sigma_lat = df.sigma_lat(mu);
     io::write(ar, top + "/sigma_lat", fgrid, mesh, sigma_lat);
     gw_type sigma_local(fgrid.size);
     for (int w = 0; w < fgrid.size; ++w) sigma_local[w] = sigma_lat.col(w).sum() / double(mesh.size());
@@ -174,11 +173,9 @@ void save(ladder_df const& df, gw_type const& delta_update, alps::params const& 
             io::write(ar, top + "/charge_susc" + w + "_k", mesh, charge);
             io::write(ar, top + "/spin_susc" + w + "_r", mesh, fft.backward(spin), true);
             io::write(ar, top + "/charge_susc" + w + "_r", mesh, fft.backward(charge), true);
-            if (!legacy) {
-                io::write(ar, top + "/spin_eigenvalue" + w + "_k", mesh, df.leading_eigenvalues(channel::magnetic, m));
-                io::write(ar, top + "/charge_eigenvalue" + w + "_k", mesh, df.leading_eigenvalues(channel::density, m));
-                n_divergent += static_cast<int>((!spin.isFinite()).count() + (!charge.isFinite()).count());
-            }
+            io::write(ar, top + "/spin_eigenvalue" + w + "_k", mesh, df.leading_eigenvalues(channel::magnetic, m));
+            io::write(ar, top + "/charge_eigenvalue" + w + "_k", mesh, df.leading_eigenvalues(channel::density, m));
+            n_divergent += static_cast<int>((!spin.isFinite()).count() + (!charge.isFinite()).count());
         }
         if (n_divergent > 0)
             std::cerr << "Warning: the ladder diverges (leading eigenvalue >= 1) at " << n_divergent
@@ -250,7 +247,7 @@ int run(alps::params& p)
         std::cerr << "Warning: the dual fermion iterations did NOT converge: after " << st.iterations
                   << " iteration(s) the dual Green's function still changes by " << st.diff << " (df_sc_cutoff = "
                   << dp.df_sc_cutoff << ")." << std::endl;
-    if (!dp.legacy) {
+    {
         std::cout << "Largest leading eigenvalue of the ladder: " << st.max_eigenvalue << std::endl;
         if (!st.ladder_valid()) {
             std::cerr << "Error: the ladder series diverges or was not summed: " << st.divergent_points
