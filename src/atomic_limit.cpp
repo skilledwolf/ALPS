@@ -34,12 +34,14 @@ df_input atomic_limit_input(double U, double beta, int nfermionic, int nbosonic,
                 const cd w4 = in.fgrid.value(i2);
                 const double delta_W_0 = (m == 0);
                 const double delta_w1_w4 = (n1 == n2);
-                const double delta_w2_mw3 = (n1 + m == -(n2 + m) - 1); // w2 = -w3
+                // w1 = -w3. (The original generator tested w2 = -w3, which is the same at W = 0
+                // only and breaks the crossing symmetry of the vertex at W != 0.)
+                const double delta_w1_mw3 = (n1 == -(n2 + m) - 1);
 
                 f_uu(i1, i2) = mult * (delta_W_0 - delta_w1_w4) * lambda(w1) * lambda(w3);
                 f_ud(i1, i2) = -U - std::pow(U, 3) / 8.0 * (w1 * w1 + w2 * w2 + w3 * w3 + w4 * w4) / (w1 * w2 * w3 * w4)
                                + 3.0 * std::pow(U, 5) / 16.0 / (w1 * w2 * w3 * w4)
-                               + mult / (1.0 + exp_bu2) * (2.0 * delta_w2_mw3 + delta_W_0) * lambda(w2) * lambda(w3)
+                               + mult / (1.0 + exp_bu2) * (2.0 * delta_w1_mw3 + delta_W_0) * lambda(w2) * lambda(w3)
                                - mult / (1.0 + inv_exp_bu2) * (2.0 * delta_w1_w4 + delta_W_0) * lambda(w1) * lambda(w3);
             }
         in.density_vertex[ib] = f_uu + f_ud;
