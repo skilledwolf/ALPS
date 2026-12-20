@@ -1,3 +1,14 @@
+/*****************************************************************************
+ *
+ * ALPS DMFT Project: OpenDF
+ *
+ * Copyright (C) 2026 by Tobias Wolf
+ *
+ * ALPS Project: https://alps.comp-phys.org/
+ * SPDX-License-Identifier: MIT
+ *
+ *****************************************************************************/
+
 // Runs the executables: what is written, and what the exit code says.
 #include <gtest/gtest.h>
 

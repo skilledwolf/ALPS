@@ -10,16 +10,10 @@ momentum-dependent self-energies, Green's functions and susceptibilities.
 Please cite A. E. Antipov, J. P. F. LeBlanc and E. Gull, Physics Procedia **68**, 43 (2015),
 [doi:10.1016/j.phpro.2015.07.107](https://doi.org/10.1016/j.phpro.2015.07.107).
 
-## Build
+## Building
 
-Requirements: a C++17 compiler, CMake ≥ 3.16, [ALPS](https://github.com/ALPSim/ALPS)
-(parameter and HDF5 libraries), Eigen 3 and FFTW 3. GoogleTest for the tests.
-
-```
-cmake -S . -B build -DCMAKE_PREFIX_PATH=<ALPS install prefix>
-cmake --build build
-ctest --test-dir build        # optional; -DOPENDF_BUILD_TESTING=OFF to skip the tests
-```
+`opendf` and `opendf_atomic` are built with the ALPS applications when CMake finds Eigen 3
+and FFTW 3; without one of them they are skipped. They run on one core.
 
 ## Usage
 
@@ -84,23 +78,23 @@ flagged result anyway; susceptibilities are NaN at the divergent momenta.
   converges slowly.
 - Convergence is measured by the mean absolute residual of the dual Dyson equation.
 
-## Changes with respect to opendf 1.x
+## Provenance
 
-Version 2 is a rewrite on Eigen and FFTW without Boost and gftools, with one executable for
-all lattices. The file formats and the parameter names are unchanged. Results differ in the
-following places:
+This code was developed by Andrey E. Antipov, with contributions from James P. F. LeBlanc,
+Yang Yu and others. It comes from [CQMP/opendf](https://github.com/CQMP/opendf), imported with
+its history at commit `df9499e`. The upstream code built against ALPSCore, Boost and
+[gftools](https://github.com/aeantipov/gftools); within ALPS it builds against the ALPS
+libraries, Eigen and FFTW. The following changes were made:
 
-- The first-order dual diagram now enters with its full weight (it had weight ½).
+- The code was rewritten on Eigen arrays and FFTW, without Boost and gftools. There is one
+  program for all lattices (`--lattice=...`) instead of one per lattice. The file formats and
+  the parameter names are unchanged.
+- The first-order dual diagram enters with its full weight (it had weight ½).
 - The bubble at Ω ≠ 0 includes the last frequency of the grid.
-- A divergent ladder is reported and refused instead of being replaced by a truncated series.
-- The atomic-limit vertex generator is corrected at Ω ≠ 0.
-- Susceptibilities: no lattice bubble by default (as since 2016); NaN instead of -1 where
-  the ladder diverges.
-
-## License
-
-GPLv2, see [LICENSE](LICENSE).
-
-## Authors
-
-Andrey E. Antipov (2015–2017) with contributions from James P. F. LeBlanc, Yang Yu and others.
+- A divergent ladder is reported and refused (exit code 2) instead of being replaced by a
+  truncated series; convergence and validity are written to `/df/status`.
+- The atomic-limit vertex (`opendf_atomic`, formerly `generate_atomic`) is corrected at Ω ≠ 0.
+- Susceptibilities are NaN instead of -1 where the ladder diverges. As upstream since 2016,
+  they do not include the lattice bubble unless `add_lattice_bubble` is set.
+- The convergence history file is written only on request (`diff_file`).
+- The code was relicensed under MIT.

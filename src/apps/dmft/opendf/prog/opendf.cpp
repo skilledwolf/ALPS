@@ -1,8 +1,22 @@
+/*****************************************************************************
+ *
+ * ALPS DMFT Project: OpenDF
+ *
+ * Copyright (C) 2015-2017 by Andrey E. Antipov
+ * Copyright (C) 2026 by Tobias Wolf
+ *
+ * ALPS Project: https://alps.comp-phys.org/
+ * SPDX-License-Identifier: MIT
+ *
+ *****************************************************************************/
+
 // opendf: ladder dual fermion calculation for the Hubbard model.
 
 #include <opendf/io.hpp>
 #include <opendf/ladder_df.hpp>
 
+#include <alps/cli.hpp>
+#include <alps/utilities/citations.hpp>
 #include <alps/hdf5/archive.hpp>
 #include <alps/params.hpp>
 
@@ -305,10 +319,18 @@ int run(alps::params& p)
 
 int main(int argc, char* argv[])
 {
+    // --help, --license and --citations need no parameters.
+    if (alps::handle_cli_information(argc, argv, "opendf", [] {
+            alps::params p;
+            define_parameters(p);
+            p.print_help(std::cout);
+        }))
+        return 0;
     try {
         alps::params p(argc, argv);
         define_parameters(p);
         if (p.help_requested(std::cout)) return 0;
+        alps::print_citations(std::cout, "opendf");
         if (p.has_missing(std::cerr)) return 1;
         return run(p);
     } catch (std::exception const& e) {

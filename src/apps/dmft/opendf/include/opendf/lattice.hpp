@@ -1,3 +1,15 @@
+/*****************************************************************************
+ *
+ * ALPS DMFT Project: OpenDF
+ *
+ * Copyright (C) 2015-2017 by Andrey E. Antipov
+ * Copyright (C) 2026 by Tobias Wolf
+ *
+ * ALPS Project: https://alps.comp-phys.org/
+ * SPDX-License-Identifier: MIT
+ *
+ *****************************************************************************/
+
 #pragma once
 
 #include <string>

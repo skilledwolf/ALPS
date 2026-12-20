@@ -1,55 +1,61 @@
-cmake_minimum_required(VERSION 3.16)
-project(opendf VERSION 2.0.0 LANGUAGES CXX)
+# OpenDF: ladder dual fermion approximation for the single-band Hubbard model,
+# formerly CQMP/opendf. It starts from the impurity Green's function and vertex
+# of a DMFT solution and computes momentum-dependent self-energies and
+# susceptibilities.
+# Copyright (C) 2015-2026 by Andrey E. Antipov and the ALPS collaboration
+# SPDX-License-Identifier: MIT
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
-  set(CMAKE_BUILD_TYPE Release)
-endif()
-
-# ALPS provides the parameter and HDF5 libraries (ALPS::params, ALPS::hdf5).
-# Inside the ALPS source tree the targets exist already.
-if(NOT TARGET ALPS::hdf5)
-  find_package(ALPS REQUIRED)
-endif()
+# The Green's functions are Eigen arrays.
+find_package(Eigen3 CONFIG QUIET)
 if(NOT TARGET Eigen3::Eigen)
-  find_package(Eigen3 REQUIRED NO_MODULE)
+  message(STATUS "Eigen not found: opendf is not built")
+  return()
+endif()
+# The momentum convolutions are done with FFTW.
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/src/apps/dmft/qmc/ct-hyb-segment/cmake")
+find_package(FFTW3 QUIET)
+if(NOT FFTW3_FOUND)
+  message(STATUS "FFTW3 not found: opendf is not built")
+  return()
 endif()
 
-# FFTW3 (double precision)
-find_path(FFTW3_INCLUDE_DIR fftw3.h HINTS ${FFTW_ROOT} $ENV{FFTW_ROOT} PATH_SUFFIXES include)
-find_library(FFTW3_LIBRARY NAMES fftw3 HINTS ${FFTW_ROOT} $ENV{FFTW_ROOT} PATH_SUFFIXES lib lib64)
-if(NOT FFTW3_INCLUDE_DIR OR NOT FFTW3_LIBRARY)
-  message(FATAL_ERROR "FFTW3 not found. Set FFTW_ROOT to its installation prefix.")
-endif()
+# The method without its main(), shared by the programs and the tests.
+add_library(alps_opendf STATIC
+    src/grids.cpp
+    src/lattice.cpp
+    src/fft.cpp
+    src/bethe_salpeter.cpp
+    src/ladder_df.cpp
+    src/io.cpp
+    src/atomic_limit.cpp)
+target_include_directories(alps_opendf PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" ${FFTW3_INCLUDE_DIRS})
+target_link_libraries(alps_opendf PUBLIC ALPS::alps $<BUILD_INTERFACE:Eigen3::Eigen> ${FFTW3_LIBRARIES})
 
-add_library(opendf
-  src/grids.cpp
-  src/lattice.cpp
-  src/fft.cpp
-  src/bethe_salpeter.cpp
-  src/ladder_df.cpp
-  src/atomic_limit.cpp
-  src/io.cpp)
-target_include_directories(opendf PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>
-  PRIVATE ${FFTW3_INCLUDE_DIR})
-target_link_libraries(opendf PUBLIC Eigen3::Eigen ALPS::hdf5 PRIVATE ${FFTW3_LIBRARY})
-set_target_properties(opendf PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
-add_executable(opendf_exe prog/opendf.cpp)
-set_target_properties(opendf_exe PROPERTIES OUTPUT_NAME opendf)
-target_link_libraries(opendf_exe PRIVATE opendf ALPS::params)
-
+add_executable(opendf prog/opendf.cpp)
+target_link_libraries(opendf PRIVATE alps_opendf)
+# The input for the Hubbard atom, from its analytic Green's function and vertex.
 add_executable(opendf_atomic prog/opendf_atomic.cpp)
-target_link_libraries(opendf_atomic PRIVATE opendf ALPS::params)
+target_link_libraries(opendf_atomic PRIVATE alps_opendf)
+alps_install_applications(opendf opendf_atomic)
 
-install(TARGETS opendf opendf_exe opendf_atomic RUNTIME DESTINATION bin ARCHIVE DESTINATION lib LIBRARY DESTINATION lib)
-install(DIRECTORY include/opendf DESTINATION include FILES_MATCHING PATTERN "*.hpp")
-
-option(OPENDF_BUILD_TESTING "Build the opendf tests" ON)
-if(OPENDF_BUILD_TESTING)
-  enable_testing()
-  add_subdirectory(test)
+if(ALPS_BUILD_TESTING)
+  # Exact limits: U = 0 on all lattices, first and second order in U against
+  # explicit sums, the Hubbard atom as impurity (reference values and crossing
+  # symmetry of its vertex), a divergent ladder, and the programs' exit codes
+  # and status output.
+  add_executable(opendf_tests
+      tests/lattice_test.cpp
+      tests/bethe_salpeter_test.cpp
+      tests/noninteracting_test.cpp
+      tests/weak_coupling_test.cpp
+      tests/atomic_limit_test.cpp
+      tests/divergence_test.cpp
+      tests/io_test.cpp
+      tests/cli_test.cpp)
+  target_link_libraries(opendf_tests PRIVATE alps_opendf)
+  target_compile_definitions(opendf_tests PRIVATE
+    OPENDF_EXECUTABLE="$<TARGET_FILE:opendf>"
+    OPENDF_ATOMIC_EXECUTABLE="$<TARGET_FILE:opendf_atomic>")
+  add_dependencies(opendf_tests opendf opendf_atomic)
+  alps_add_gtest(opendf_tests COMPONENT dmft)
 endif()
