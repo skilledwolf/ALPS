@@ -1,0 +1,106 @@
+# opendf
+
+**opendf** solves the single-band Hubbard model on a lattice in the ladder dual fermion
+approximation ([Rubtsov et al.](https://doi.org/10.1103/PhysRevB.77.033101),
+[Hafermann et al.](https://doi.org/10.1103/PhysRevLett.102.206401)), in the paramagnetic phase.
+It starts from the solution of an impurity problem (usually a converged DMFT solution): the
+impurity Green's function, the hybridization function and the two-particle vertex. It returns
+momentum-dependent self-energies, Green's functions and susceptibilities.
+
+Please cite A. E. Antipov, J. P. F. LeBlanc and E. Gull, Physics Procedia **68**, 43 (2015),
+[doi:10.1016/j.phpro.2015.07.107](https://doi.org/10.1016/j.phpro.2015.07.107).
+
+## Build
+
+Requirements: a C++17 compiler, CMake ≥ 3.16, [ALPS](https://github.com/ALPSim/ALPS)
+(parameter and HDF5 libraries), Eigen 3 and FFTW 3. GoogleTest for the tests.
+
+```
+cmake -S . -B build -DCMAKE_PREFIX_PATH=<ALPS install prefix>
+cmake --build build
+ctest --test-dir build        # optional; -DOPENDF_BUILD_TESTING=OFF to skip the tests
+```
+
+## Usage
+
+```
+opendf --lattice=square --kpts=32 --input=dmft.h5 --inp_section=dmft --output=df.h5 --nbosonic=10
+opendf --help
+```
+
+Parameters are given as `--name=value` or in a parameter file (`opendf params.ini`).
+Lattices: `cubic1d`, `cubic2d` (= `square`), `cubic3d`, `cubic4d`, `triangular` (with `tp` on
+one diagonal), `square_nnn` (with next-nearest-neighbor hopping `tp`). The dispersion is
+e(k) = -2t Σ cos(k_i) (+ the `tp` terms).
+
+`opendf_atomic --U=4 --beta=1 --output=atomic.h5` writes the input for the Hubbard atom
+(group `atomic`), which is handy for trying things out.
+
+### Input
+
+One HDF5 group (`inp_section`) with, for the paramagnetic solution at inverse temperature β:
+
+| Dataset | Content |
+|---|---|
+| `gw0`, `gw1` | impurity Green's function g(iω) for spin up and down (must be equal) |
+| `delta0`, `delta1` | hybridization function Δ(iω) |
+| `F00`, `F01` | full (reducible) impurity vertex F(Ω, ν, ν′) for ↑↑↑↑ and ↑↑↓↓, with amputated legs |
+
+Each object is stored as `<name>/data` (complex numbers as a trailing dimension of 2 with
+the attribute `__complex__`) and `<name>/grids/<i>/values` (the Matsubara frequencies).
+The fermionic grid has to be symmetric (n = -N … N-1); the bosonic grid of the vertex has to
+contain all |m| < `nbosonic`. The sign convention is such that to lowest order F↑↓ = -U; the
+legs carry (ν, ν+Ω, ν′+Ω, ν′).
+
+### Output
+
+Group `/df` of the output file (which may be the input file; an existing `/df` is replaced):
+`glat`, `sigma_lat` (lattice Green's function and self-energy on the (ω, k) grid), `gd`, `gd0`,
+`sigma_d` (dual quantities), `gloc`, `sigma_local`, `delta_update` (hybridization function for
+the next DMFT step), `spin_susc_W…_k/_r`, `charge_susc_W…_k/_r`, the leading eigenvalues of the
+ladder `spin_eigenvalue_W…_k`, `charge_eigenvalue_W…_k`, the `parameters`, and `status`.
+
+**Always look at `/df/status`.**
+
+| Entry | Meaning |
+|---|---|
+| `converged`, `iterations`, `diff` | whether the dual fermion iterations reached `df_sc_cutoff`. A run that did not converge prints a warning, is saved and exits with 0. |
+| `ladder_valid` | 1 if the result is the ladder sum: it is finite and the leading eigenvalue of the Bethe–Salpeter kernel is below 1 at every (Ω, q) in both channels. |
+| `max_eigenvalue`, `divergent_points`, `bs_unsummed` | the largest leading eigenvalue; the number of points where it is ≥ 1; the number of points where the series was not summed in the last iteration. |
+| `dmft_mismatch` | max over ω of the difference between the k-averaged DMFT lattice Green's function and `gw`: zero for a converged DMFT solution on this lattice and k-mesh. |
+| `nbosonic` | number of bosonic frequencies actually used. |
+
+If the ladder is not valid (close to or beyond an instability of the DMFT solution) the
+program exits with code 2 and writes only `/df/status`. `--allow_bs_divergence=1` saves the
+flagged result anyway; susceptibilities are NaN at the divergent momenta.
+
+### Things to know
+
+- The frequency sums run over the given grids only, without tail corrections. Converge the
+  results in the number of fermionic frequencies and in `nbosonic`. In particular the
+  first-order (Hartree-like) dual diagram is only complete when `nbosonic` covers the
+  fermionic box; the default `nbosonic=1` keeps the Ω = 0 term only.
+- `add_lattice_bubble` adds the bare lattice bubble to the susceptibility; its frequency sum
+  converges slowly.
+- Convergence is measured by the mean absolute residual of the dual Dyson equation.
+
+## Changes with respect to opendf 1.x
+
+Version 2 is a rewrite on Eigen and FFTW without Boost and gftools, with one executable for
+all lattices. The file formats and the parameter names are unchanged. Results differ in the
+following places:
+
+- The first-order dual diagram now enters with its full weight (it had weight ½).
+- The bubble at Ω ≠ 0 includes the last frequency of the grid.
+- A divergent ladder is reported and refused instead of being replaced by a truncated series.
+- The atomic-limit vertex generator is corrected at Ω ≠ 0.
+- Susceptibilities: no lattice bubble by default (as since 2016); NaN instead of -1 where
+  the ladder diverges.
+
+## License
+
+GPLv2, see [LICENSE](LICENSE).
+
+## Authors
+
+Andrey E. Antipov (2015–2017) with contributions from James P. F. LeBlanc, Yang Yu and others.
