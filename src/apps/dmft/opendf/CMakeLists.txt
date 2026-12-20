@@ -11,13 +11,17 @@ if(NOT TARGET Eigen3::Eigen)
   message(STATUS "Eigen not found: opendf is not built")
   return()
 endif()
-# The momentum convolutions are done with FFTW.
+# The momentum convolutions are done with FFTW. Its find module (shared with
+# ct-hyb-segment) sets variables; they are wrapped in a target here.
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/src/apps/dmft/qmc/ct-hyb-segment/cmake")
 find_package(FFTW3 QUIET)
 if(NOT FFTW3_FOUND)
   message(STATUS "FFTW3 not found: opendf is not built")
   return()
 endif()
+add_library(alps_opendf_fftw3 INTERFACE)
+target_include_directories(alps_opendf_fftw3 SYSTEM INTERFACE ${FFTW3_INCLUDE_DIRS})
+target_link_libraries(alps_opendf_fftw3 INTERFACE ${FFTW3_LIBRARIES})
 
 # The method without its main(), shared by the programs and the tests.
 add_library(alps_opendf STATIC
@@ -28,8 +32,10 @@ add_library(alps_opendf STATIC
     src/ladder_df.cpp
     src/io.cpp
     src/atomic_limit.cpp)
-target_include_directories(alps_opendf PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" ${FFTW3_INCLUDE_DIRS})
-target_link_libraries(alps_opendf PUBLIC ALPS::alps $<BUILD_INTERFACE:Eigen3::Eigen> ${FFTW3_LIBRARIES})
+target_include_directories(alps_opendf PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+# FFTW is used in src/fft.cpp only; the headers expose Eigen.
+target_link_libraries(alps_opendf PUBLIC ALPS::alps Eigen3::Eigen PRIVATE alps_opendf_fftw3)
+target_compile_features(alps_opendf PUBLIC cxx_std_17)
 
 add_executable(opendf prog/opendf.cpp)
 target_link_libraries(opendf PRIVATE alps_opendf)
