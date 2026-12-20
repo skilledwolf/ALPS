@@ -5,9 +5,10 @@
 # Copyright (C) 2015-2026 by Andrey E. Antipov and the ALPS collaboration
 # SPDX-License-Identifier: MIT
 
-# The Green's functions are Eigen arrays.
+# The Green's functions are Eigen arrays; the output of dca is read with ALPS::gf,
+# which also needs Eigen.
 find_package(Eigen3 CONFIG QUIET)
-if(NOT TARGET Eigen3::Eigen)
+if(NOT TARGET Eigen3::Eigen OR NOT TARGET ALPS::gf)
   message(STATUS "Eigen not found: opendf is not built")
   return()
 endif()
@@ -31,10 +32,14 @@ add_library(alps_opendf STATIC
     src/bethe_salpeter.cpp
     src/ladder_df.cpp
     src/io.cpp
-    src/atomic_limit.cpp)
+    src/atomic_limit.cpp
+    src/ctaux_input.cpp)
 target_include_directories(alps_opendf PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # FFTW is used in src/fft.cpp only; the headers expose Eigen.
-target_link_libraries(alps_opendf PUBLIC ALPS::alps Eigen3::Eigen PRIVATE alps_opendf_fftw3)
+target_link_libraries(alps_opendf PUBLIC ALPS::alps Eigen3::Eigen PRIVATE ALPS::gf alps_opendf_fftw3)
+# alps/gf/flagcheck.hpp asks consumers to choose its debug checks, as ALPS::gf does.
+target_compile_definitions(alps_opendf PRIVATE
+  "$<IF:$<CONFIG:Debug>,ALPS_GF_DEBUG,BOOST_DISABLE_ASSERTS>")
 target_compile_features(alps_opendf PUBLIC cxx_std_17)
 
 add_executable(opendf prog/opendf.cpp)
@@ -47,8 +52,9 @@ alps_install_applications(opendf opendf_atomic)
 if(ALPS_BUILD_TESTING)
   # Exact limits: U = 0 on all lattices, first and second order in U against
   # explicit sums, the Hubbard atom as impurity (reference values and crossing
-  # symmetry of its vertex), a divergent ladder, and the programs' exit codes
-  # and status output.
+  # symmetry of its vertex), a divergent ladder, the programs' exit codes and
+  # status output, and the vertex from the exact two-particle Green's function
+  # of the atom in the convention of ctaux.
   add_executable(opendf_tests
       tests/lattice_test.cpp
       tests/bethe_salpeter_test.cpp
@@ -57,8 +63,11 @@ if(ALPS_BUILD_TESTING)
       tests/atomic_limit_test.cpp
       tests/divergence_test.cpp
       tests/io_test.cpp
+      tests/ctaux_input_test.cpp
       tests/cli_test.cpp)
   target_link_libraries(opendf_tests PRIVATE alps_opendf)
+  # exact_two_particle.hpp: the two-particle Green's function by exact diagonalization
+  target_include_directories(opendf_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/apps/dmft/ctaux/tests")
   target_compile_definitions(opendf_tests PRIVATE
     OPENDF_EXECUTABLE="$<TARGET_FILE:opendf>"
     OPENDF_ATOMIC_EXECUTABLE="$<TARGET_FILE:opendf_atomic>")

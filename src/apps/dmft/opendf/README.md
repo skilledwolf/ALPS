@@ -46,6 +46,27 @@ The fermionic grid has to be symmetric (n = -N … N-1); the bosonic grid of the
 contain all |m| < `nbosonic`. The sign convention is such that to lowest order F↑↓ = -U; the
 legs carry (ν, ν+Ω, ν′+Ω, ν′).
 
+### Input from `dca` and `ctaux`
+
+`opendf` reads the result of a single-site DMFT calculation with `dca` and `ctaux` directly:
+
+1. Converge the DMFT solution: `dca` with `dca.LATTICE = Betts2D-1A`, `dca.SITES = 1` and
+   `solver.SOLVER = ctaux`, writing the bath with `dca.G0_OMEGA_OUTPUT`.
+2. Run one more iteration (`sc.MAX_IT = 1`) from that bath (`dca.G0_OMEGA_INPUT`) with the
+   two-particle measurement: `ctaux.FOURPOINT_MEAS_TYPE = MEAS_SPIN_CHANNEL_VERTEX`,
+   `ctaux.FOURPOINT_CHANNELS = PH`, and the frequency box `ctaux.NOMEGA4`,
+   `ctaux.NOMEGA4_BOSE`. Several such runs with different `SEED` can be combined.
+3. `opendf --lattice=square --input_format=ctaux --input=sim.h5 --ctaux_greens=Greens_0.h5
+   --nbosonic=<up to NOMEGA4_BOSE + 1> --output=df.h5`, with the `sim.h5` (or several, separated
+   by commas) and the `Greens_0.h5` of step 2.
+
+`opendf` subtracts the disconnected parts of the two-particle Green's function and amputates
+its legs. The statistical error of the vertex is not propagated: repeat step 2 with other
+seeds to see its effect. For U = 2 at half filling this reproduces the dual fermion
+self-energies of Schäfer et al., [Phys. Rev. X 11, 011058](https://doi.org/10.1103/PhysRevX.11.011058),
+which were computed with the original opendf, within about 1 % (T = 0.33 and 0.1, with 10 and
+16 fermionic frequencies).
+
 ### Output
 
 Group `/df` of the output file (which may be the input file; an existing `/df` is replaced):
@@ -97,4 +118,6 @@ libraries, Eigen and FFTW. The following changes were made:
 - Susceptibilities are NaN instead of -1 where the ladder diverges. As upstream since 2016,
   they do not include the lattice bubble unless `add_lattice_bubble` is set.
 - The convergence history file is written only on request (`diff_file`).
+- `opendf` reads the output of `dca` and `ctaux` (`input_format=ctaux`); upstream needed
+  separate scripts for the vertex.
 - The code was relicensed under MIT.

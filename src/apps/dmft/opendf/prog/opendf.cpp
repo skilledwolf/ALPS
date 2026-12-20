@@ -12,6 +12,7 @@
 
 // opendf: ladder dual fermion calculation for the Hubbard model.
 
+#include <opendf/ctaux_input.hpp>
 #include <opendf/io.hpp>
 #include <opendf/ladder_df.hpp>
 
@@ -53,8 +54,15 @@ void define_parameters(alps::params& p)
                         "gives the isotropic triangular lattice)")
         .define<int>("kpts", 16, "number of k-points along each axis of the Brillouin zone")
         .define<double>("mu", 0.0, "chemical potential; only shifts the self-energies that are saved")
-        .define<std::string>("input", "output.h5", "input file with the impurity Green's function and vertices")
+        .define<std::string>("input", "output.h5",
+                             "input file with the impurity Green's function and vertices; with "
+                             "input_format=ctaux the sim.h5 of ctaux, or several separated by commas")
         .define<std::string>("inp_section", "dmft", "group of the input file to read")
+        .define<std::string>("input_format", "opendf",
+                             "opendf: g, delta and the vertex F in the opendf layout; ctaux: the output of a "
+                             "single-site dca iteration with ctaux and its two-particle measurement")
+        .define<std::string>("ctaux_greens", "Greens_0.h5",
+                             "with input_format=ctaux: the Greens_<iteration>.h5 that dca wrote in that iteration")
         .define<std::string>("output", "output.h5", "output file (may be the input file); the group /df is replaced")
         .define<bool>("resume", false, "start from the dual Green's function /df/gd of the output file")
         .define<double>("df_sc_mix", 1.0, "mixing between dual fermion iterations")
@@ -225,8 +233,29 @@ int run(alps::params& p)
     const lattice lat = lattice::from_name(p["lattice"].as<std::string>(), p["t"], p["tp"]);
     print_section("Ladder dual fermions on the " + p["lattice"].as<std::string>() + " lattice");
 
-    std::cout << "Reading data from " << input_name << " /" << section << std::endl;
-    df_input in = io::read_input(input_name, section);
+    const std::string format = p["input_format"];
+    df_input in;
+    if (format == "opendf") {
+        std::cout << "Reading data from " << input_name << " /" << section << std::endl;
+        in = io::read_input(input_name, section);
+    } else if (format == "ctaux") {
+        std::vector<std::string> sim_files;
+        for (std::size_t begin = 0; begin <= input_name.size();) {
+            const std::size_t end = std::min(input_name.find(',', begin), input_name.size());
+            if (end > begin) sim_files.push_back(input_name.substr(begin, end - begin));
+            begin = end + 1;
+        }
+        const std::string greens = p["ctaux_greens"];
+        std::cout << "Reading the ctaux results from " << input_name << " and " << greens << std::endl;
+        const ctaux_data data = io::read_ctaux(sim_files, greens);
+        in = input_from_ctaux(data);
+        std::cout << "Vertex at " << 2 * data.nfermionic << " fermionic and " << 2 * data.nbosonic + 1
+                  << " bosonic frequencies, beta = " << data.beta << std::endl;
+        // dca's self-energy is 1/g0 - 1/g; with this mu the saved self-energies follow it.
+        if (!p.supplied("mu")) p["mu"] = -data.g0_tail2;
+    } else {
+        throw std::invalid_argument("input_format is opendf or ctaux");
+    }
     p["beta"] = in.fgrid.beta;
     print_section("parameters");
     std::cout << p << std::flush;
